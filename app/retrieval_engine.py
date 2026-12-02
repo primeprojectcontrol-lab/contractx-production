@@ -37,6 +37,7 @@ from app.routers.vault_router import router as vault_router
 from app.routers.task_router import router as task_router
 from app.routers.portfolio_router import router as portfolio_router
 from app.routers.project_invitation_router import router as project_invitation_router
+from app.routers.access_requests_router import router as access_requests_router
 from app.ai.model_service import invoke_model_chat
 from app.engine3.evidence_service import (
     ReferenceSelection,
@@ -154,6 +155,9 @@ app.include_router(portfolio_router)
 #   POST /api/v1/project-invitations/send
 #   POST /api/v1/project-invitations/resend
 app.include_router(project_invitation_router)
+
+# Public Expression of Interest / demo / business / enterprise registration
+app.include_router(access_requests_router)
 
 
 # =====================================================================

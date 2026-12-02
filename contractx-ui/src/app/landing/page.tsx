@@ -198,6 +198,7 @@ export default function LandingPage() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -278,6 +279,7 @@ export default function LandingPage() {
 
   const openAccessModal = (plan = "DEMO") => {
     setSubmitted(false);
+    setSubmissionError("");
 
     setFormData((previous) => ({
       ...previous,
@@ -288,8 +290,10 @@ export default function LandingPage() {
   };
 
   const closeModal = () => {
+    if (submitting) return;
     setIsModalOpen(false);
     setSubmitted(false);
+    setSubmissionError("");
   };
 
   /* ============================================================
@@ -300,67 +304,32 @@ export default function LandingPage() {
     event: React.FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
-
+    if (submitting) return;
     setSubmitting(true);
+    setSubmissionError("");
 
     try {
-      /*
-       * CURRENT LAUNCH VERSION
-       *
-       * Replace this simulation with your FastAPI / Supabase
-       * production endpoint.
-       *
-       * Example:
-       *
-       * const response = await fetch("/api/public/access-request", {
-       *   method: "POST",
-       *   headers: {
-       *     "Content-Type": "application/json",
-       *   },
-       *   body: JSON.stringify(formData),
-       * });
-       *
-       * if (!response.ok) {
-       *   throw new Error("Registration failed");
-       * }
-       *
-       * IMPORTANT:
-       *
-       * Stripe should NOT be called directly here.
-       *
-       * Current:
-       *
-       * Demo / Evaluation
-       *     ↓
-       * Entitlement Service
-       *     ↓
-       * Platform Access
-       *
-       * Future:
-       *
-       * Stripe
-       *     ↓
-       * Webhook
-       *     ↓
-       * Subscription Service
-       *     ↓
-       * Entitlement Service
-       *     ↓
-       * Platform Access
-       */
-
-      console.log(
-        "Submitting contractX access request:",
-        formData
-      );
-
-      await new Promise((resolve) =>
-        setTimeout(resolve, 800)
-      );
-
+      const response = await fetch("/api/public/access-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formData),
+        cache: "no-store",
+      });
+      const result: { ok?: boolean; error?: string } =
+        await response.json().catch(() => ({}));
+      if (!response.ok || result.ok !== true) {
+        throw new Error(
+          result.error || "Your request could not be saved. Please try again."
+        );
+      }
+      // Only show the confirmation after the server confirms persistence.
       setSubmitted(true);
     } catch (error) {
-      console.error("Submission failed:", error);
+      setSubmissionError(
+        error instanceof Error
+          ? error.message
+          : "Unable to submit your request. Please try again."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -5496,6 +5465,11 @@ export default function LandingPage() {
                     </div>
                   </div>
 
+                  {submissionError && (
+                    <p role="alert" aria-live="polite" className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                      {submissionError}
+                    </p>
+                  )}
                   <button
                     type="submit"
                     disabled={submitting}
