@@ -159,6 +159,84 @@ async def _mark_failure(client: httpx.AsyncClient, url: str, headers: dict[str, 
         logger.exception("Unable to persist EOI email failure request_id=%s", request_id)
 
 
+async def _notify_contractx_team(
+    client: httpx.AsyncClient,
+    request_id: str,
+    payload: AccessRequestPayload,
+) -> bool:
+    """Send a separate internal EOI notification without affecting registration.
+
+    Resend acceptance is not proof of inbox delivery. This notification has
+    its own idempotency key, separate from the applicant acknowledgement.
+    """
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    recipient = os.getenv(
+        "CONTRACTX_INTERNAL_NOTIFICATION_TO", "info@contractx.co"
+    ).strip()
+    if not api_key or not recipient:
+        logger.error("EOI internal notification not configured request_id=%s", request_id)
+        return False
+
+    fields = (
+        ("Registration ID", request_id),
+        ("Applicant Name", payload.full_name),
+        ("Work Email", payload.work_email),
+        ("Company", payload.company_name),
+        ("Industry Role", payload.industry_role),
+        ("Country", payload.country),
+        ("Requested Plan", payload.requested_plan),
+        ("Estimated Projects", payload.estimated_projects),
+    )
+    text_body = "\n".join(
+        f"{label}: {value if value is not None else 'Not provided'}"
+        for label, value in fields
+    )
+    html_rows = "".join(
+        "<tr>"
+        f"<th style='text-align:left;padding:8px'>{html.escape(label)}</th>"
+        f"<td style='padding:8px'>{html.escape(str(value) if value is not None else 'Not provided')}</td>"
+        "</tr>"
+        for label, value in fields
+    )
+    message = {
+        "from": os.getenv("CONTRACTX_EMAIL_FROM", "ContractX <noreply@contractx.co>"),
+        "to": [recipient],
+        "reply_to": "info@contractx.co",
+        "subject": f"ContractX | New {payload.requested_plan} Registration",
+        "text": text_body,
+        "html": (
+            "<h2>New ContractX Registration</h2>"
+            "<table style='border-collapse:collapse'>" + html_rows + "</table>"
+        ),
+    }
+    try:
+        response = await client.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "Idempotency-Key": f"contractx-eoi-{request_id}-internal-v1",
+            },
+            json=message,
+            timeout=5.0,
+        )
+        if response.status_code not in (200, 201):
+            logger.error(
+                "EOI internal notification rejected request_id=%s status=%s",
+                request_id, response.status_code,
+            )
+            return False
+        body = response.json()
+        if not isinstance(body, dict) or not isinstance(body.get("id"), str) or not body["id"]:
+            logger.error("EOI internal notification missing provider ID request_id=%s", request_id)
+            return False
+        logger.info("EOI internal notification accepted request_id=%s", request_id)
+        return True
+    except (httpx.RequestError, ValueError, TypeError):
+        logger.exception("EOI internal notification send failed request_id=%s", request_id)
+        return False
+
+
 @router.post("", response_model=AccessRequestCreated, status_code=status.HTTP_201_CREATED)
 async def create_access_request(payload: AccessRequestPayload, request: Request) -> AccessRequestCreated:
     origin = request.headers.get("origin")
@@ -180,6 +258,11 @@ async def create_access_request(payload: AccessRequestPayload, request: Request)
                 raise HTTPException(502, "Unable to verify registration")
             request_id = str(UUID(rows[0]["id"]))
             await _send_acknowledgement(client, url, headers, request_id, payload)
+            # Internal notification is best-effort and must never negate a saved registration.
+            try:
+                await _notify_contractx_team(client, request_id, payload)
+            except Exception:
+                logger.exception("Unexpected EOI internal notification error request_id=%s", request_id)
             return AccessRequestCreated(request_id=request_id, status=rows[0].get("status") or "INTEREST_REGISTERED")
     except httpx.RequestError:
         logger.exception("EOI upstream transport failed")
